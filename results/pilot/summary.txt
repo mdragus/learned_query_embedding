@@ -1,0 +1,16 @@
+baseline   mean PPL 4.8068   seeds 4.8112 4.8102 4.7991
+  seed 1 final-position self-attention 18.44% 9.81% 14.05% 16.93%
+  seed 2 final-position self-attention 0.28% 0.09% 0.69% 0.20%
+  seed 3 final-position self-attention 0.27% 1.01% 0.52% 0.33%
+query      mean PPL 4.7059   seeds 4.7640 4.6764 4.6774
+  seed 1 final-position self-attention 26.68% 24.13% 23.06% 28.58%
+  seed 2 final-position self-attention 15.89% 9.79% 9.71% 17.79%
+  seed 3 final-position self-attention 18.76% 19.63% 13.59% 17.41%
+residual   mean PPL 5.6125   seeds 5.6742 5.7485 5.4150
+  seed 1 final-position self-attention 14.83% 53.12% 23.28% 31.64%
+  seed 2 final-position self-attention 25.41% 24.86% 47.99% 53.71%
+  seed 3 final-position self-attention 19.16% 52.88% 27.92% 44.66%
+both       mean PPL 5.2674   seeds 4.9905 5.0396 5.7721
+  seed 1 final-position self-attention 42.66% 16.25% 35.54% 97.92%
+  seed 2 final-position self-attention 80.29% 99.15% 0.01% 0.01%
+  seed 3 final-position self-attention 49.17% 35.45% 95.05% 46.33%

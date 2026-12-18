@@ -1,0 +1,36 @@
+{
+  "data": "data/bytes",
+  "out": "runs/extended",
+  "save": true,
+  "device": "cpu",
+  "modes": [
+    "baseline",
+    "query",
+    "residual",
+    "both"
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "lr": 0.002,
+  "steps": 1200,
+  "interval": 100,
+  "width": 64,
+  "layers": 2,
+  "heads": 4,
+  "context": 64,
+  "batch": 16,
+  "threads": 4,
+  "sha256": {
+    "train": "ac27de5a07feb9f2eb8f81819df08097c019628943f4891d75b0489c2f6dec30",
+    "val": "faae64ecfe40e01710707b25bd04654e7988ebd52594b8e95b95cbce1e89e835"
+  },
+  "meta": {
+    "vocab_size": 256,
+    "dtype": "uint8"
+  },
+  "torch": "2.15.0",
+  "numpy": "2.5.5"
+}
