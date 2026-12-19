@@ -87,3 +87,18 @@ python -u train_large.py --volume /workspace/parallel-experiments/large-infill
 The default local run directory is `runs/large-infill`. Omit the optional volume argument for local storage only. Allow about 25 GB locally and 14 GB on the volume. Repeat the training command from the same checkout to resume a local interruption. The local checkpoint includes AdamW state and the last completed 2,048-step interval. Completed models and their metrics are copied to the volume. An interrupted pod with a lost local disk cannot resume from an optimizer checkpoint on the volume.
 
 For each of three seeds, train one model at a time in order of single query, four averaged queries, and four concatenated queries. Each uses 24 layers, 16 heads, width 1,024 and context length 128. All arms for a seed use the same shuffled example schedule. Each of 20,480 updates has 16 sequences per task, or 6,144 input tokens and 5,120 supervised targets. AdamW warms up for 800 steps to 0.0002 and decays to 0.00002 with a cosine schedule. Gradient norm is clipped to 1. Training and evaluation use BF16 autocast with FP32 parameters. Validation runs at step 256 and every 2,048 steps. After all nine runs, inspect summary.txt and ablation.jsonl as above. This is a fixed-budget comparison with 104,857,600 targets per model.
+
+### Top-1 query selection
+
+With the large run and its dataset still present, start the selector separately.
+
+```bash
+python -m unittest -q test_selector test_large
+python -u train_selector.py --volume /workspace/parallel-experiments/large-selector
+```
+
+The selector trains three new seeds sequentially in `runs/large-selector`. It reads the nine original results, verifies dataset and schedule compatibility, and produces a combined comparison. The checkpoint naming and local resume procedure follow the large run above. Use commit 85c1a89 to resume an unfinished original run created with that commit.
+
+At each position a linear router sees the current token embedding and the running mean of the embeddings through that position, normalized separately. It chooses one of the same four learned prompts used by the averaging variant. The selected prompt plus position goes through the shared query projection. All heads use that selection and only one first-layer attention is evaluated per token. No task label is provided. The gradients use a straight-through softmax estimator. Training adds 0.01 times four times the dot product of batch assignment fractions and mean routing probabilities. Evaluation uses task losses alone.
+
+Route shares in the per-seed JSONL files are recorded separately for inputs 0–63 and 64–127. Compare the latter across tasks, since these inputs predict the Python hole. Indices may permute between seeds. Routing differences alone need not indicate useful specialization. The router has 8,192 weights and access to content, so a gain could reflect this extra input as well as selection.

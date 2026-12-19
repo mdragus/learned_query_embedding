@@ -71,12 +71,12 @@ def backup(path, volume):
     print("WARNING: local copy only",path,flush=True)
 
 
-def train_one(cfg, seed, arm, train, val, indices, folder, volume):
+def train_one(cfg, seed, arm, train, val, indices, folder, volume, *, factory=model_for):
     device = train.device
     cuda = device.type == "cuda"
     tag = f"{arm}-{seed}"
     torch.manual_seed(seed)
-    model = model_for(cfg["model"],arm).to(device)
+    model = factory(cfg["model"],arm).to(device)
     params = sum(p.numel() for p in model.parameters())
     opt = torch.optim.AdamW(model.parameters(),lr=rate(1),betas=(.9,.95),
                             weight_decay=.1,fused=cuda)
@@ -101,6 +101,8 @@ def train_one(cfg, seed, arm, train, val, indices, folder, volume):
         opt.zero_grad(set_to_none=True)
         with torch.autocast(device.type,dtype=torch.bfloat16,enabled=cuda):
             loss = task_loss(model(chunk[:,:-1]),chunk,3)
+            if cfg.get("balance"):
+                loss = loss + cfg["balance"] * model.balance_loss
         loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=True)
         opt.step()
@@ -111,8 +113,12 @@ def train_one(cfg, seed, arm, train, val, indices, folder, volume):
         if step==256 or step%cfg["interval"]==0 or step==cfg["steps"]:
             with torch.autocast(device.type,dtype=torch.bfloat16,enabled=cuda):
                 scores = evaluate(model,val,cfg["batch"])
+                routes = model.usage(val,cfg["batch"]) if arm == "selector" else None
             seconds = elapsed+time.monotonic()-start
             rows.append(dict(seed=seed,arm=arm,params=params,step=step,seconds=seconds,nll=scores))
+            if routes is not None:
+                rows[-1]["route_share"] = routes
+                print(tag,step,"route %",{k:[round(100*p,1) for p in v] for k,v in routes.items()},flush=True)
             print(tag,step,"validation PPL",{k:round(math.exp(v),3) for k,v in scores.items()},flush=True)
             write_lines(folder/f"{tag}.jsonl",rows)
             if step%cfg["interval"]==0 and step<cfg["steps"]:
