@@ -73,3 +73,17 @@ bash run_infill.sh Python-3.12.3.tar.xz
 Each update uses the same two windows per language as the bilingual run plus two CPython Lib windows. Files are split before sampling and duplicate target spans removed. Predict the missing 64 tokens from 31 prefix and 32 suffix tokens with two delimiters. Only the missing tokens contribute to Python loss. Each task gets one third of the loss. This increases compute versus bilingual training. Compare arms within the mixed run. Python perplexity measures infilling, not functional correctness.
 
 In runs/infill/ablation.jsonl positive delta_nll means replacing one query output with the other three outputs' mean hurt that task. Compare tasks within each seed since query indices are interchangeable across seeds. All queries run on every example.
+
+### 354M to 357M three-task comparison
+
+Use the dependencies above on Linux with a BF16-capable CUDA GPU. Prepare the larger corpus using the same CPython archive as above. The script also fetches source distributions from PyPI, reads Python files as text, and records archive and array digests in the data manifest. It never runs corpus code. Each document is assigned to one split by its content hash. We discard repeated target token sequences and sample 327,680 training and 1,024 held-out windows per task. This is a new split, so compare arms within this run.
+
+```bash
+python -m unittest -q test_large test_parallel test_infill
+python -u prepare_large.py Python-3.12.3.tar.xz
+python -u train_large.py --volume /workspace/parallel-experiments/large-infill
+```
+
+The default local run directory is `runs/large-infill`. Omit the optional volume argument for local storage only. Allow about 25 GB locally and 14 GB on the volume. Repeat the training command from the same checkout to resume a local interruption. The local checkpoint includes AdamW state and the last completed 2,048-step interval. Completed models and their metrics are copied to the volume. An interrupted pod with a lost local disk cannot resume from an optimizer checkpoint on the volume.
+
+For each of three seeds, train one model at a time in order of single query, four averaged queries, and four concatenated queries. Each uses 24 layers, 16 heads, width 1,024 and context length 128. All arms for a seed use the same shuffled example schedule. Each of 20,480 updates has 16 sequences per task, or 6,144 input tokens and 5,120 supervised targets. AdamW warms up for 800 steps to 0.0002 and decays to 0.00002 with a cosine schedule. Gradient norm is clipped to 1. Training and evaluation use BF16 autocast with FP32 parameters. Validation runs at step 256 and every 2,048 steps. After all nine runs, inspect summary.txt and ablation.jsonl as above. This is a fixed-budget comparison with 104,857,600 targets per model.
