@@ -57,3 +57,7 @@ The query-only change overtook the baseline late and finished 2.1% lower on aver
 These are exploratory results on a small subset with repeated sampling. The ordering changed during training. Check longer runs, more seeds, and subword data before generalizing. Byte perplexity and GPT-2 token perplexity have different units.
 
 [Per-seed metrics and attention weights](results/pilot/summary.txt) · [Learning curves in JSONL](results/pilot/metrics.jsonl)
+
+## Bilingual experiments
+
+See [Parallel first-layer queries](PARALLEL.md) for the one-query, four-query and averaging comparisons on English and Spanish Wikipedia.

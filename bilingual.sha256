@@ -1,0 +1,4 @@
+b9d740a80919725a5408dec6db5f181b78cc490ce7ffb96ce54e9be8f03c8af1  data/bilingual-wiki/en-train.npy
+feda19759f3d172e93a1dee6c8570379b81c6edd1b0231324463b8b206563c6f  data/bilingual-wiki/en-val.npy
+ca437ed75d45e80c7a13b69f7c1c19d2717f06b1848f2dd862982c9554b67d1f  data/bilingual-wiki/es-train.npy
+64562af85ea8a477edb3f07804fc5f575a9ec5053785fc1caa414868dd8b1e3a  data/bilingual-wiki/es-val.npy
