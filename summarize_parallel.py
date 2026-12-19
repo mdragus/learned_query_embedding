@@ -13,14 +13,19 @@ def summarize(folder):
     lookup = {(r["arm"],r["seed"],r["step"]):r for r in rows}
     if len(lookup)!=len(rows):
         raise ValueError("Duplicate measurements")
-    print("Bilingual Wikipedia | perplexity from mean validation log loss")
+    mixed = cfg.get("infill",False)
+    groups = [("English",["en"]),("Spanish",["es"])]
+    if mixed:
+        groups.append(("Python infill",["py"]))
+    groups.append(("Balanced",[g[1][0] for g in groups]))
+    print("Perplexity from mean validation log loss")
     print(f"Device {cfg['device']} | seeds {seeds} | steps {cfg['steps']} | batch {cfg['batch']}")
     for step in sorted({r["step"] for r in rows}):
         if not all((a,s,step) in lookup for s in seeds for a in arms):
             print(f"Step {step}: incomplete")
             continue
-        print(f"\nStep {step} | {step*cfg['batch']*cfg['model']['context']:,} targets per model")
-        for name,langs in (("English",["en"]),("Spanish",["es"]),("Balanced",["en","es"])):
+        print(f"\nStep {step} | {step*cfg['batch']*128 - (step*cfg['batch']//3*64 if mixed else 0):,} targets per model")
+        for name,langs in groups:
             print(name)
             def scores(arm):
                 return [mean(lookup[arm,s,step]["nll"][l] for l in langs) for s in seeds]

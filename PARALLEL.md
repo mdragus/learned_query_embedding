@@ -60,3 +60,16 @@ To check for collapse after training, run
 two queries in the same head choose different maximum-attention positions at
 the last token. It averages the six pairs across examples, heads and seeds.
 A high rate demonstrates diversity, but does not establish language specialization.
+
+### Adding Python infilling
+
+With the same dependencies as above, run on Linux with CUDA from a fresh checkout.
+
+```bash
+curl -fLO https://www.python.org/ftp/python/3.12.3/Python-3.12.3.tar.xz
+bash run_infill.sh Python-3.12.3.tar.xz
+```
+
+Each update uses the same two windows per language as the bilingual run plus two CPython Lib windows. Files are split before sampling and duplicate target spans removed. Predict the missing 64 tokens from 31 prefix and 32 suffix tokens with two delimiters. Only the missing tokens contribute to Python loss. Each task gets one third of the loss. This increases compute versus bilingual training. Compare arms within the mixed run. Python perplexity measures infilling, not functional correctness.
+
+In runs/infill/ablation.jsonl positive delta_nll means replacing one query output with the other three outputs' mean hurt that task. Compare tasks within each seed since query indices are interchangeable across seeds. All queries run on every example.

@@ -10,7 +10,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from bilingual import DATA, LANGS, schedule
+from bilingual import DATA, LANGS
+from prepare_infill import ROOT
 from model import GPT
 from train import fingerprint
 
@@ -59,32 +60,51 @@ class ParallelGPT(GPT):
 def evaluate(model, val, batch):
     model.eval()
     scores = {}
-    for lang,data in zip(LANGS,val):
+    for lang,data in zip((*LANGS,"py"),val):
         total = 0.
+        start = 64 if lang=="py" else 0
         for chunk in data.split(batch):
             logits = model(chunk[:,:-1])
-            total += F.cross_entropy(logits.flatten(0,1),chunk[:,1:].flatten(),reduction='sum').item()
-        scores[lang] = total / (len(data)*(data.shape[1]-1))
+            total += F.cross_entropy(logits[:,start:].flatten(0,1),chunk[:,start+1:].flatten(),reduction='sum').item()
+        scores[lang] = total / (len(data)*(data.shape[1]-1-start))
     model.train()
     return scores
 
 
+def task_loss(logits, chunk, tasks):
+    # Rows are grouped by task. Give each task equal weight.
+    losses = F.cross_entropy(logits.flatten(0,1), chunk[:,1:].flatten(),
+                             reduction="none").view(tasks,-1,logits.size(1))
+    if tasks == 2:
+        return losses.mean()
+    return (2*losses[:2].mean() + losses[2,:,64:].mean())/3
+
+
 def run(a):
-    if a.batch%2 or min(a.steps,a.batch,a.threads,a.interval)<1:
-        raise ValueError("Positive sizes and even batch required")
+    tasks = 3 if a.infill else 2
+    if a.batch%tasks or min(a.steps,a.batch,a.threads,a.interval)<1:
+        raise ValueError("Use positive sizes and a batch divisible by the task count")
     torch.set_num_threads(a.threads)
-    files = [DATA/f"{l}-{s}.npy" for s in ("train","val") for l in LANGS]
-    train,val = [torch.stack([torch.tensor(np.load(p),dtype=torch.long) for p in files[i:i+2]]).to(a.device) for i in (0,2)]
+    domains = (*LANGS,"py") if a.infill else LANGS
+    files = [(ROOT if l=="py" else DATA)/f"{l}-{s}.npy"
+             for s in ("train","val") for l in domains]
+    train,val = [torch.stack([torch.tensor(np.load(p),dtype=torch.long)
+                              for p in files[i:i+tasks]]).to(a.device) for i in (0,tasks)]
+    per_task = a.batch//tasks
+    if a.steps*per_task > train.size(1):
+        raise ValueError("Insufficient training windows")
     spec = dict(vocab=50304, context=128, width=128, heads=4, layers=4)
     cfg = dict(vars(a),model=spec,torch=str(torch.__version__),numpy=np.__version__,
-               sha256={str(p):fingerprint(p) for p in files + list(map(Path,["model.py","parallel_queries.py","bilingual.py","train.py"]))})
+               sha256={str(p):fingerprint(p) for p in files + list(map(Path,["prepare_infill.py","model.py","parallel_queries.py","bilingual.py","train.py"]))})
     a.out.mkdir(parents=True,exist_ok=False)
     (a.out/"config.json").write_text(json.dumps(cfg,default=str,indent=2))
     print(a.device,torch.cuda.get_device_name() if a.device=="cuda" else "",flush=True)
     for seed in a.seeds:
-        order = schedule(seed,train.shape[1],a.steps,a.batch//2)
+        rng = np.random.default_rng(seed)
+        order = np.stack([rng.permutation(train.size(1))[:a.steps*per_task].reshape(a.steps,per_task)
+                          for _ in domains],axis=1)
         indices = torch.from_numpy(order).to(a.device)
-        languages = torch.arange(2,device=a.device)[:,None]
+        languages = torch.arange(tasks,device=a.device)[:,None]
         for arm in a.arms:
             torch.manual_seed(seed)
             model = ParallelGPT(**spec,queries=1 if arm=="single" else 4,
@@ -95,7 +115,7 @@ def run(a):
                 chunk = train[languages,idx].flatten(0,1)
                 opt.zero_grad(set_to_none=True)
                 logits = model(chunk[:,:-1])
-                ce = F.cross_entropy(logits.flatten(0,1),chunk[:,1:].flatten())
+                ce = task_loss(logits,chunk,tasks)
                 ce.backward()
                 nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=True)
                 opt.step()
@@ -112,6 +132,7 @@ def run(a):
 
 if __name__ == "__main__":
     p=argparse.ArgumentParser()
+    p.add_argument("--infill",action="store_true")
     p.add_argument("--device",default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--out",required=True,type=Path)
     p.add_argument("--seeds",type=int,nargs="+",default=[1,2,3])
