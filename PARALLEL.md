@@ -102,3 +102,50 @@ The selector trains three new seeds sequentially in `runs/large-selector`. It re
 At each position a linear router sees the current token embedding and the running mean of the embeddings through that position, normalized separately. It chooses one of the same four learned prompts used by the averaging variant. The selected prompt plus position goes through the shared query projection. All heads use that selection and only one first-layer attention is evaluated per token. No task label is provided. The gradients use a straight-through softmax estimator. Training adds 0.01 times four times the dot product of batch assignment fractions and mean routing probabilities. Evaluation uses task losses alone.
 
 Route shares in the per-seed JSONL files are recorded separately for inputs 0–63 and 64–127. Compare the latter across tasks, since these inputs predict the Python hole. Indices may permute between seeds. Routing differences alone need not indicate useful specialization. The router has 8,192 weights and access to content, so a gain could reflect this extra input as well as selection.
+
+## Reproducing the 16, 64 and 128 query runs and continuations
+
+The December 2026 jobs started from `277215d` with additional files in the pod checkout. Commit `8398fd1fd7da8f2ed9c77b0d04d67aa0eb586659` captures the exact source, tests and launchers for those jobs. Older run metadata can still name `277215d`. For future jobs, start with a clean checkout and save the output of `git rev-parse HEAD` alongside the data manifest and results.
+
+### Environment and inputs
+
+The training pod used Linux, an RTX 4090, driver 595.112.13, Python 3.12.3, PyTorch 2.8.0+cu129, NumPy 2.5.4, tiktoken 0.14.0, PyArrow 26.0.1 and requests 2.34.2. Use a BF16-capable GPU. The comparison scripts check the GPU model, software versions, training code and dataset against their reference run. Matching the setup does not guarantee bitwise-identical GPU training.
+
+Use a clean working directory and a fresh writable volume at `/workspace/parallel-experiments`. The recall and depth programs use that path directly. Keep space for both working copies and backups of the weights. The repository excludes corpus files and checkpoints. The original SHA-256 of `data/large-infill/manifest.json` was `9127ebc096ce3e429b988e2a02ad02631d523ff91a9e84f39f181b4c5331bade`.
+
+### Fresh run
+
+Use the Python entry points below from the repository root. The first two training commands recreate the reference models described above. Each command runs to completion before the next starts. Use a persistent terminal for the long GPU jobs.
+
+```bash
+set -euo pipefail
+vol=/workspace/parallel-experiments
+mkdir -p data runs "$vol"
+git rev-parse HEAD > "$vol/experiment-revision.txt"
+python -m unittest -q test_large test_selector test_standard test_sweep test_recall test_depth
+curl -fLO https://www.python.org/ftp/python/3.12.3/Python-3.12.3.tar.xz
+python -u prepare_large.py Python-3.12.3.tar.xz
+sha256sum data/large-infill/manifest.json
+
+python -u train_large.py --volume "$vol/large-infill"
+python -u train_selector.py --volume "$vol/large-selector"
+python -u train_standard.py --base "$vol/large-selector" --volume "$vol/large-standard"
+python -u train_sweep.py --base "$vol/large-selector" --standard runs/large-standard --volume "$vol/large-sweep"
+OMP_NUM_THREADS=4 python -u train_recall.py
+OMP_NUM_THREADS=4 python -u train_depth.py
+```
+
+The original `prep-standard.sh` and `launch-*.sh` files preserve the pod workflow. Run those with Bash only when recreating that setup. It uses `/root/parallel-code`, named tmux sessions and previously generated test and job logs. Two wrappers pin the SHA-256 of the original selector metrics, which include elapsed time. A fresh run will produce a different file. The Python commands above use the newly generated references directly.
+
+### Reading the results
+
+| Experiment | Comparison | Local output |
+| --- | --- | --- |
+| Standard GPT | Conventional queries versus four routed queries, three paired seeds | `runs/large-standard/summary.txt` |
+| Query count | 16, 64 and 128 routed queries versus four and standard GPT, 20,480 steps per seed | `runs/large-sweep/comparison.csv` and per-seed route profiles |
+| Synthetic recall | Eight architectures, 100,000 facts seen 1, 2, 5, 10 or 50 times and 4,000 unseen controls | `runs/large-recall/summary.csv` and per-model JSON and NPZ files |
+| Shared router | Unmodified continuation, query corrections in layers 2–24, FFN scaling in layers 1–24 and both | `runs/large-depth/comparison.csv` |
+
+Recall and depth are independent continuations with fresh AdamW state. Recall scores the answer token before and after 719 updates using the original and reworded prompts. Full-vocabulary accuracy and accuracy among 100 candidates are separate measures. The latter has a 1% random baseline. This measures learning of arbitrary associations.
+
+Depth starts from the original 16-query weights for each seed. It checks initial predictions against the parent, then replays the same reshuffled training windows for 2,048 steps in each arm. Negative percentage differences in the comparison CSVs favor the tested model. Overall perplexity is the exponential of the mean task and seed losses. Use the listed matched seeds when comparing unfinished runs.
