@@ -13,7 +13,7 @@ import tiktoken
 import torch
 import torch.nn.functional as F
 from model import GPT
-from parallel_queries import evaluate
+from parallel_queries import evaluate, task_loss
 from train_large import SPEC, backup, model_for
 from train_sweep import Bank
 
@@ -97,12 +97,19 @@ def amp(device):
     return torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type=='cuda')
 
 
-def adapt(m, data, batch=BS):
+def adapt(m, data, batch=BS, *, replay=None, replay_weight=0.):
+    """One optimizer step per batch of facts, optionally mixing in old tasks."""
+    batches = data['order'].split(batch)
+    if replay is None:
+        if replay_weight != 0:
+            raise ValueError('Missing replay windows')
+    elif (not 0 < replay_weight < 1 or replay.ndim != 3 or len(replay) != len(batches)
+          or replay.size(1) < 3 or replay.size(1) % 3 or replay.size(2) != 129):
+        raise ValueError('Expected one balanced 128-token replay batch per step')
     m.train()
     device = data['y'].device
     opt = torch.optim.AdamW(m.parameters(), lr=LR, betas=(.9,.95),
                             weight_decay=.1, fused=device.type=='cuda')
-    batches = data['order'].split(batch)
     warm = max(1, len(batches)//20)
     for step, idx in enumerate(batches,1):
         progress = max(0, step-warm)/max(1,len(batches)-warm)
@@ -114,7 +121,18 @@ def adapt(m, data, batch=BS):
             loss = F.cross_entropy(logits, data['y'][idx])
             if hasattr(m, 'route'):
                 loss = loss + .01*m.balance_loss
-        loss.backward()
+        if replay is None:
+            loss.backward()
+        else:
+            # Accumulate before clipping. Each forward has its own router penalty.
+            ((1-replay_weight)*loss).backward()
+            chunk = replay[step-1]
+            with amp(device):
+                old = task_loss(m(chunk[:,:-1]), chunk, 3)
+                if hasattr(m, 'route'):
+                    old = old + .01*m.balance_loss
+            (replay_weight*old).backward()
+            loss = (1-replay_weight)*loss.detach() + replay_weight*old.detach()
         torch.nn.utils.clip_grad_norm_(m.parameters(), 1., error_if_nonfinite=True)
         opt.step()
         if step%200 == 0 or step==len(batches):
